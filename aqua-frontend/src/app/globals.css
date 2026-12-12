@@ -1,0 +1,159 @@
+@import "tailwindcss";
+@import "maplibre-gl/dist/maplibre-gl.css";
+
+:root {
+  --background: #0a1628;
+  --foreground: #e8f4f8;
+  --ocean-deep: #0d1f3c;
+  --ocean-mid: #0f2b4c;
+  --ocean-light: #1a3a5c;
+  --ocean-accent: #0ea5e9;
+  --ocean-turquoise: #06b6d4;
+  --ocean-surface: #38bdf8;
+  --coral-accent: #f97316;
+  --conservation-green: #10b981;
+  --warning-amber: #f59e0b;
+  --danger-red: #ef4444;
+  --glass-bg: rgba(15, 43, 76, 0.6);
+  --glass-border: rgba(56, 189, 248, 0.15);
+  --card-bg: rgba(13, 31, 60, 0.8);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-ocean-deep: var(--ocean-deep);
+  --color-ocean-mid: var(--ocean-mid);
+  --color-ocean-light: var(--ocean-light);
+  --color-ocean-accent: var(--ocean-accent);
+  --color-ocean-turquoise: var(--ocean-turquoise);
+  --color-ocean-surface: var(--ocean-surface);
+  --color-coral: var(--coral-accent);
+  --color-conservation: var(--conservation-green);
+  --color-warning: var(--warning-amber);
+  --color-danger: var(--danger-red);
+  --color-glass: var(--glass-bg);
+  --color-glass-border: var(--glass-border);
+  --color-card: var(--card-bg);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans), system-ui, sans-serif;
+}
+
+.glass-card {
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(12px);
+  border-radius: 1rem;
+}
+
+.glass-card-hover {
+  transition: all 0.3s ease;
+}
+
+.glass-card-hover:hover {
+  background: rgba(15, 43, 76, 0.8);
+  border-color: rgba(56, 189, 248, 0.3);
+  transform: translateY(-2px);
+  box-shadow: 0 8px 32px rgba(14, 165, 233, 0.1);
+}
+
+.ocean-gradient {
+  background: linear-gradient(180deg, #0a1628 0%, #0d1f3c 50%, #0f2b4c 100%);
+}
+
+.ocean-gradient-radial {
+  background: radial-gradient(ellipse at top, #0f2b4c 0%, #0a1628 70%);
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--ocean-deep);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--ocean-light);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--ocean-accent);
+}
+
+.maplibregl-popup-content {
+  background: var(--card-bg) !important;
+  border: 1px solid var(--glass-border) !important;
+  border-radius: 0.75rem !important;
+  color: var(--foreground) !important;
+  padding: 0 !important;
+  backdrop-filter: blur(12px);
+}
+
+.maplibregl-popup-tip {
+  border-top-color: var(--card-bg) !important;
+  border-bottom-color: var(--card-bg) !important;
+}
+
+.maplibregl-ctrl-group {
+  background: var(--card-bg) !important;
+  border: 1px solid var(--glass-border) !important;
+}
+
+.maplibregl-ctrl-group button {
+  background: transparent !important;
+}
+
+.maplibregl-ctrl-group button span {
+  filter: invert(1);
+}
+
+@keyframes float {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-10px); }
+}
+
+@keyframes pulse-glow {
+  0%, 100% { box-shadow: 0 0 5px rgba(14, 165, 233, 0.3); }
+  50% { box-shadow: 0 0 20px rgba(14, 165, 233, 0.6); }
+}
+
+.animate-float {
+  animation: float 6s ease-in-out infinite;
+}
+
+.animate-pulse-glow {
+  animation: pulse-glow 3s ease-in-out infinite;
+}
+
+.status-lc { background: #10b981; color: white; }
+.status-nt { background: #84cc16; color: white; }
+.status-vu { background: #f59e0b; color: black; }
+.status-en { background: #f97316; color: white; }
+.status-cr { background: #ef4444; color: white; }
+.status-ew { background: #7c2d12; color: white; }
+.status-ex { background: #1c1917; color: white; }
+.status-dd { background: #6b7280; color: white; }
+
+.skeleton {
+  background: linear-gradient(90deg, var(--ocean-mid) 25%, var(--ocean-light) 50%, var(--ocean-mid) 75%);
+  background-size: 200% 100%;
+  animation: skeleton-loading 1.5s infinite;
+}
+
+@keyframes skeleton-loading {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
