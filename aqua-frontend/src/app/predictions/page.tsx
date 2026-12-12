@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState, type FormEvent } from "react";
 import { motion } from "framer-motion";
 import {
   AreaChart,
@@ -21,6 +21,9 @@ import { Brain, AlertTriangle, TrendingDown } from "lucide-react";
 import { fishSpecies } from "@/data/species";
 import { getHabitatSuitability, getExtinctionRisk } from "@/data/predictions";
 import { IUCNBadge } from "@/components/IUCNBadge";
+import { apiClient, type ExtinctionRiskRecord, type HabitatPredictionRecord } from "@/lib/api";
+import { ApiDataNotice, useApiResource } from "@/lib/api-state";
+import { toFishSpeciesList } from "@/lib/species";
 
 const tooltipStyle = {
   backgroundColor: "rgba(13, 31, 60, 0.95)",
@@ -31,9 +34,60 @@ const tooltipStyle = {
 
 export default function PredictionsPage() {
   const [selectedSpeciesId, setSelectedSpeciesId] = useState<number>(1);
-  const species = fishSpecies.find((s) => s.id === selectedSpeciesId);
-  const habitat = getHabitatSuitability(selectedSpeciesId);
-  const risk = getExtinctionRisk(selectedSpeciesId);
+  const [latitude, setLatitude] = useState("0");
+  const [longitude, setLongitude] = useState("0");
+  const [predictionYear, setPredictionYear] = useState("2050");
+  const [scenario, setScenario] = useState("ssp245");
+  const [prediction, setPrediction] = useState<{
+    habitat: HabitatPredictionRecord;
+    risk: ExtinctionRiskRecord;
+  } | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [predictionError, setPredictionError] = useState<string | null>(null);
+  const loadSpecies = useCallback(async (signal: AbortSignal) => {
+    const response = await apiClient.species.list(
+      { page: 1, page_size: 100 },
+      { signal },
+    );
+    return toFishSpeciesList(response.items);
+  }, []);
+  const speciesResource = useApiResource("prediction-species", fishSpecies, loadSpecies);
+  const activeSpeciesId = speciesResource.status === "live" &&
+    speciesResource.data.length > 0 &&
+    !speciesResource.data.some((item) => item.id === selectedSpeciesId)
+    ? speciesResource.data[0].id
+    : selectedSpeciesId;
+  const species = speciesResource.data.find((item) => item.id === activeSpeciesId);
+  const habitat = getHabitatSuitability(activeSpeciesId);
+  const risk = getExtinctionRisk(activeSpeciesId);
+  const runPrediction = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setIsSubmitting(true);
+    setPredictionError(null);
+    setPrediction(null);
+    try {
+      const request = {
+        species_id: activeSpeciesId,
+        latitude: Number(latitude),
+        longitude: Number(longitude),
+        prediction_year: Number(predictionYear),
+        scenario,
+      };
+      const [habitatResult, riskResult] = await Promise.all([
+        apiClient.predictions.predictHabitat(request),
+        apiClient.predictions.predictExtinctionRisk({
+          species_id: activeSpeciesId,
+          projection_year: Number(predictionYear),
+          scenario,
+        }),
+      ]);
+      setPrediction({ habitat: habitatResult, risk: riskResult });
+    } catch (error) {
+      setPredictionError(error instanceof Error ? error.message : "The prediction request failed.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   const suitabilityData = habitat
     ? habitat.future_suitability.map((score, i) => ({
@@ -71,15 +125,26 @@ export default function PredictionsPage() {
         </p>
       </motion.div>
 
+      <div className="mb-5">
+        <ApiDataNotice
+          status={speciesResource.status}
+          error={speciesResource.error}
+          resource="species"
+        />
+      </div>
+
       {/* Species Selector */}
       <div className="mb-8">
         <label className="block text-sm text-gray-400 mb-2">Select Species</label>
         <select
-          value={selectedSpeciesId}
-          onChange={(e) => setSelectedSpeciesId(Number(e.target.value))}
+          value={activeSpeciesId}
+          onChange={(e) => {
+            setSelectedSpeciesId(Number(e.target.value));
+            setPrediction(null);
+          }}
           className="w-full sm:w-80 px-4 py-2.5 bg-white/5 border border-glass-border rounded-xl text-white focus:outline-none focus:border-ocean-accent/50 transition-all"
         >
-          {fishSpecies.map((s) => (
+          {speciesResource.data.map((s) => (
             <option key={s.id} value={s.id} className="bg-ocean-deep">
               {s.common_name} ({s.scientific_name})
             </option>
@@ -87,8 +152,112 @@ export default function PredictionsPage() {
         </select>
       </div>
 
-      {species && habitat && risk && (
-        <motion.div key={selectedSpeciesId} initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
+      <form onSubmit={runPrediction} className="glass-card p-5 mb-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-end">
+        <label className="text-xs text-gray-400">
+          Latitude
+          <input
+            type="number"
+            min="-90"
+            max="90"
+            step="any"
+            required
+            value={latitude}
+            onChange={(event) => setLatitude(event.target.value)}
+            className="mt-1 w-full rounded-lg border border-glass-border bg-white/5 px-3 py-2 text-sm text-white"
+          />
+        </label>
+        <label className="text-xs text-gray-400">
+          Longitude
+          <input
+            type="number"
+            min="-180"
+            max="180"
+            step="any"
+            required
+            value={longitude}
+            onChange={(event) => setLongitude(event.target.value)}
+            className="mt-1 w-full rounded-lg border border-glass-border bg-white/5 px-3 py-2 text-sm text-white"
+          />
+        </label>
+        <label className="text-xs text-gray-400">
+          Projection year
+          <input
+            type="number"
+            min={new Date().getFullYear()}
+            max="2100"
+            required
+            value={predictionYear}
+            onChange={(event) => setPredictionYear(event.target.value)}
+            className="mt-1 w-full rounded-lg border border-glass-border bg-white/5 px-3 py-2 text-sm text-white"
+          />
+        </label>
+        <label className="text-xs text-gray-400">
+          Climate scenario
+          <select
+            value={scenario}
+            onChange={(event) => setScenario(event.target.value)}
+            className="mt-1 w-full rounded-lg border border-glass-border bg-ocean-deep px-3 py-2 text-sm text-white"
+          >
+            {["ssp126", "ssp245", "ssp370", "ssp585"].map((item) => (
+              <option key={item} value={item}>{item.toUpperCase()}</option>
+            ))}
+          </select>
+        </label>
+        <button
+          type="submit"
+          disabled={isSubmitting || !species}
+          className="rounded-lg bg-ocean-accent px-4 py-2 text-sm font-semibold text-ocean-deep disabled:opacity-50"
+        >
+          {isSubmitting ? "Running..." : "Run prediction"}
+        </button>
+      </form>
+
+      {predictionError && (
+        <p role="alert" className="mb-5 text-sm text-orange-300">
+          Live prediction failed: {predictionError} Sample projections are shown below.
+        </p>
+      )}
+
+      {prediction && (
+        <div className="glass-card p-6 mb-8">
+          <p className="text-xs uppercase tracking-wide text-emerald-400 mb-3">Live backend prediction</p>
+          <h2 className="text-lg font-semibold text-white mb-4">
+            {species?.common_name ?? `Species ${activeSpeciesId}`} · {prediction.habitat.prediction_year ?? predictionYear} · {prediction.habitat.scenario ?? scenario}
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div>
+              <p className="text-xs text-gray-400">Habitat suitability</p>
+              <p className="text-2xl font-bold text-ocean-accent">{Math.round(prediction.habitat.suitability_score * 100)}%</p>
+            </div>
+            <div>
+              <p className="text-xs text-gray-400">Model confidence</p>
+              <p className="text-2xl font-bold text-cyan-400">
+                {prediction.habitat.confidence === null ? "N/A" : `${Math.round(prediction.habitat.confidence * 100)}%`}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-gray-400">Extinction risk</p>
+              <p className="text-2xl font-bold text-orange-400">{Math.round(prediction.risk.risk_score * 100)}%</p>
+              <p className="text-xs text-gray-500 capitalize">{prediction.risk.risk_category.replace("_", " ")}</p>
+            </div>
+            <div>
+              <p className="text-xs text-gray-400">Risk confidence interval</p>
+              <p className="text-sm text-white">
+                {Math.round(prediction.risk.confidence_interval[0] * 100)}%–{Math.round(prediction.risk.confidence_interval[1] * 100)}%
+              </p>
+            </div>
+          </div>
+          <p className="mt-4 text-xs text-gray-500">
+            The API returns a single location/year result, not a projected time series. The charts below remain sample fallback data.
+          </p>
+        </div>
+      )}
+
+      {!prediction && species && habitat && risk && (
+        <motion.div key={activeSpeciesId} initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
+          <p className="text-xs text-gray-500">
+            Sample projections are shown until you run a prediction with the backend.
+          </p>
           {/* Summary Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="glass-card p-4">

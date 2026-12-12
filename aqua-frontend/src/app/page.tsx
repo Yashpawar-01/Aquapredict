@@ -1,14 +1,27 @@
 "use client";
 
+import { useCallback } from "react";
 import { motion } from "framer-motion";
 import { Fish, Waves, Globe, ArrowRight, BarChart3, Shield, Brain } from "lucide-react";
 import Link from "next/link";
 import { fishSpecies } from "@/data/species";
 import { biodiversityHotspots } from "@/data/environment";
+import { ApiDataNotice, useApiResource } from "@/lib/api-state";
+import { apiClient } from "@/lib/api";
+import { toFishSpeciesList } from "@/lib/species";
 
 export default function LandingPage() {
-  const totalSpecies = fishSpecies.length;
-  const threatened = fishSpecies.filter((s) => ["VU", "EN", "CR"].includes(s.iucn_category)).length;
+  const loadSpecies = useCallback(async (signal: AbortSignal) => {
+    const response = await apiClient.species.list(
+      { page: 1, page_size: 100 },
+      { signal },
+    );
+    return toFishSpeciesList(response.items);
+  }, []);
+  const speciesResource = useApiResource("landing-species", fishSpecies, loadSpecies);
+  const species = speciesResource.data;
+  const totalSpecies = species.length;
+  const threatened = species.filter((s) => ["VU", "EN", "CR"].includes(s.iucn_category)).length;
   const hotspots = biodiversityHotspots.length;
 
   return (
@@ -84,6 +97,16 @@ export default function LandingPage() {
               <p className="text-xs text-gray-400 mt-1">Hotspots</p>
             </div>
           </motion.div>
+          <div className="mt-4 flex flex-col items-center gap-1">
+            <ApiDataNotice
+              status={speciesResource.status}
+              error={speciesResource.error}
+              resource="species"
+            />
+            <p className="text-xs text-gray-600">
+              Hotspot totals are sample data; the backend has no hotspot endpoint yet.
+            </p>
+          </div>
         </div>
       </section>
 

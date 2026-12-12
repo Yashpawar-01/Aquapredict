@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useCallback, useState, useMemo } from "react";
 import { motion } from "framer-motion";
 import { Search, Filter, Fish, X } from "lucide-react";
 import Link from "next/link";
@@ -8,6 +8,9 @@ import { fishSpecies } from "@/data/species";
 import { IUCNBadge } from "@/components/IUCNBadge";
 import { HabitatBadge } from "@/components/HabitatBadge";
 import type { HabitatType, IUCNCategory } from "@/lib/types";
+import { apiClient } from "@/lib/api";
+import { ApiDataNotice, useApiResource } from "@/lib/api-state";
+import { toFishSpeciesList } from "@/lib/species";
 
 const habitatOptions: { id: HabitatType | "all"; label: string }[] = [
   { id: "all", label: "All Habitats" },
@@ -31,12 +34,29 @@ const iucnOptions: { id: IUCNCategory | "all"; label: string }[] = [
 
 export default function ExplorerPage() {
   const [search, setSearch] = useState("");
-  const [habitatFilter, setHabitatFilter] = useState<string>("all");
+  const [habitatFilter, setHabitatFilter] = useState<HabitatType | "all">("all");
   const [iucnFilter, setIucnFilter] = useState<string>("all");
   const [showFilters, setShowFilters] = useState(false);
+  const loadSpecies = useCallback(async (signal: AbortSignal) => {
+    const response = await apiClient.species.list(
+      {
+        page: 1,
+        page_size: 100,
+        search: search || undefined,
+        habitat: habitatFilter === "all" ? undefined : habitatFilter,
+      },
+      { signal },
+    );
+    return toFishSpeciesList(response.items);
+  }, [habitatFilter, search]);
+  const speciesResource = useApiResource(
+    `explorer:${search}:${habitatFilter}`,
+    fishSpecies,
+    loadSpecies,
+  );
 
   const filtered = useMemo(() => {
-    return fishSpecies.filter((s) => {
+    return speciesResource.data.filter((s) => {
       if (search) {
         const q = search.toLowerCase();
         if (
@@ -50,7 +70,7 @@ export default function ExplorerPage() {
       if (iucnFilter !== "all" && s.iucn_category !== iucnFilter) return false;
       return true;
     });
-  }, [search, habitatFilter, iucnFilter]);
+  }, [speciesResource.data, search, habitatFilter, iucnFilter]);
 
   return (
     <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8">
@@ -158,6 +178,16 @@ export default function ExplorerPage() {
       <p className="text-sm text-gray-400 mb-4">
         Showing <span className="text-ocean-accent font-medium">{filtered.length}</span> species
       </p>
+      <div className="mb-4">
+        <ApiDataNotice
+          status={speciesResource.status}
+          error={speciesResource.error}
+          resource="species"
+        />
+        <p className="mt-1 text-xs text-gray-600">
+          Conservation status, population trend, and distribution use sample enrichment when absent from backend responses.
+        </p>
+      </div>
 
       {/* Species Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">

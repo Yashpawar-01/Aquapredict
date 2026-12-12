@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState, type FormEvent } from "react";
 import { motion } from "framer-motion";
 import {
   AreaChart,
@@ -18,6 +18,9 @@ import { Waves, Thermometer, Droplets, Wind } from "lucide-react";
 import { fishSpecies } from "@/data/species";
 import { climateProjections } from "@/data/environment";
 import { getHabitatSuitability } from "@/data/predictions";
+import { apiClient, type SimulatorResult } from "@/lib/api";
+import { ApiDataNotice, useApiResource } from "@/lib/api-state";
+import { toFishSpeciesList } from "@/lib/species";
 
 const tooltipStyle = {
   backgroundColor: "rgba(13, 31, 60, 0.95)",
@@ -39,9 +42,51 @@ export default function SimulatorPage() {
   const [selectedSpeciesId, setSelectedSpeciesId] = useState<number>(1);
   const [activeScenarios, setActiveScenarios] = useState<Scenario[]>(["ssp126", "ssp585"]);
   const [metric, setMetric] = useState<"temp_anomaly" | "ph_change" | "oxygen_change">("temp_anomaly");
+  const [region, setRegion] = useState("Global");
+  const [year, setYear] = useState("2050");
+  const [simulationResults, setSimulationResults] = useState<SimulatorResult[]>([]);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [simulationError, setSimulationError] = useState<string | null>(null);
 
-  const species = fishSpecies.find((s) => s.id === selectedSpeciesId);
-  const habitat = getHabitatSuitability(selectedSpeciesId);
+  const loadSpecies = useCallback(async (signal: AbortSignal) => {
+    const response = await apiClient.species.list(
+      { page: 1, page_size: 100 },
+      { signal },
+    );
+    return toFishSpeciesList(response.items);
+  }, []);
+  const speciesResource = useApiResource("simulator-species", fishSpecies, loadSpecies);
+  const activeSpeciesId = speciesResource.status === "live" &&
+    speciesResource.data.length > 0 &&
+    !speciesResource.data.some((item) => item.id === selectedSpeciesId)
+    ? speciesResource.data[0].id
+    : selectedSpeciesId;
+  const species = speciesResource.data.find((item) => item.id === activeSpeciesId);
+  const habitat = getHabitatSuitability(activeSpeciesId);
+
+  const runSimulation = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setIsSubmitting(true);
+    setSimulationError(null);
+    setSimulationResults([]);
+    try {
+      const responses = await Promise.all(
+        activeScenarios.map((scenario) =>
+          apiClient.simulator.run({
+            species_id: activeSpeciesId,
+            region,
+            year: Number(year),
+            scenario,
+          }),
+        ),
+      );
+      setSimulationResults(responses.map((response) => response.result));
+    } catch (error) {
+      setSimulationError(error instanceof Error ? error.message : "The simulation request failed.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   const toggleScenario = (s: Scenario) => {
     setActiveScenarios((prev) =>
@@ -102,17 +147,28 @@ export default function SimulatorPage() {
         </p>
       </motion.div>
 
+      <div className="mb-5">
+        <ApiDataNotice
+          status={speciesResource.status}
+          error={speciesResource.error}
+          resource="species"
+        />
+      </div>
+
       {/* Controls */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-8">
         {/* Species Selector */}
         <div className="glass-card p-4">
           <label className="block text-xs text-gray-400 mb-2 uppercase tracking-wider">Species</label>
           <select
-            value={selectedSpeciesId}
-            onChange={(e) => setSelectedSpeciesId(Number(e.target.value))}
+            value={activeSpeciesId}
+            onChange={(e) => {
+              setSelectedSpeciesId(Number(e.target.value));
+              setSimulationResults([]);
+            }}
             className="w-full px-3 py-2 bg-white/5 border border-glass-border rounded-lg text-white text-sm focus:outline-none focus:border-ocean-accent/50"
           >
-            {fishSpecies.map((s) => (
+            {speciesResource.data.map((s) => (
               <option key={s.id} value={s.id} className="bg-ocean-deep">
                 {s.common_name}
               </option>
@@ -171,12 +227,72 @@ export default function SimulatorPage() {
         </div>
       </div>
 
+      <form onSubmit={runSimulation} className="glass-card p-5 mb-8 flex flex-wrap items-end gap-4">
+        <label className="text-xs text-gray-400">
+          Region
+          <input
+            required
+            value={region}
+            onChange={(event) => setRegion(event.target.value)}
+            className="mt-1 block w-52 rounded-lg border border-glass-border bg-white/5 px-3 py-2 text-sm text-white"
+          />
+        </label>
+        <label className="text-xs text-gray-400">
+          Projection year
+          <input
+            type="number"
+            min={new Date().getFullYear()}
+            max="2100"
+            required
+            value={year}
+            onChange={(event) => setYear(event.target.value)}
+            className="mt-1 block w-36 rounded-lg border border-glass-border bg-white/5 px-3 py-2 text-sm text-white"
+          />
+        </label>
+        <button
+          type="submit"
+          disabled={isSubmitting || !species || activeScenarios.length === 0}
+          className="rounded-lg bg-ocean-accent px-4 py-2 text-sm font-semibold text-ocean-deep disabled:opacity-50"
+        >
+          {isSubmitting ? "Running..." : `Run ${activeScenarios.length} scenario(s)`}
+        </button>
+      </form>
+
+      {simulationError && (
+        <p role="alert" className="mb-5 text-sm text-orange-300">
+          Live simulation failed: {simulationError} Sample projections are shown below.
+        </p>
+      )}
+
+      {simulationResults.length > 0 && (
+        <div className="glass-card p-6 mb-8">
+          <p className="text-xs uppercase tracking-wide text-emerald-400 mb-4">Live backend simulation results</p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {simulationResults.map((result) => (
+              <div key={result.id} className="rounded-xl bg-white/5 p-4">
+                <h3 className="font-semibold text-white">{result.scenario.toUpperCase()} · {result.year}</h3>
+                <p className="mt-2 text-xs text-gray-400">{result.region}</p>
+                <dl className="mt-3 space-y-1 text-sm">
+                  <div className="flex justify-between gap-2"><dt className="text-gray-400">Temperature</dt><dd className="text-white">{result.temp_change ?? "N/A"}</dd></div>
+                  <div className="flex justify-between gap-2"><dt className="text-gray-400">pH change</dt><dd className="text-white">{result.ph_change ?? "N/A"}</dd></div>
+                  <div className="flex justify-between gap-2"><dt className="text-gray-400">Oxygen change</dt><dd className="text-white">{result.oxygen_change ?? "N/A"}</dd></div>
+                  <div className="flex justify-between gap-2"><dt className="text-gray-400">Habitat change</dt><dd className="text-white">{result.habitat_suitability_change ?? "N/A"}</dd></div>
+                </dl>
+              </div>
+            ))}
+          </div>
+          <p className="mt-4 text-xs text-gray-500">
+            The backend returns results for the selected year only; the charts below use sample climate projections.
+          </p>
+        </div>
+      )}
+
       {/* Main Climate Chart */}
-      <div className="glass-card p-6 mb-6">
+      <div className={`${simulationResults.length ? "hidden " : ""}glass-card p-6 mb-6`}>
         <h3 className="text-lg font-semibold text-white mb-1">
           Projected {metricLabels[metric]} — Scenario Comparison
         </h3>
-        <p className="text-xs text-gray-500 mb-4">CMIP6 multi-model projections under selected SSP pathways</p>
+        <p className="text-xs text-gray-500 mb-4">Sample CMIP6 projections under selected SSP pathways</p>
         <ResponsiveContainer width="100%" height={350}>
           <LineChart data={chartData}>
             <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" />
@@ -203,7 +319,7 @@ export default function SimulatorPage() {
 
       {/* Habitat Suitability Under Scenarios */}
       {species && (
-        <div className="glass-card p-6 mb-6">
+        <div className={`${simulationResults.length ? "hidden " : ""}glass-card p-6 mb-6`}>
           <h3 className="text-lg font-semibold text-white mb-1">
             Habitat Suitability Projection — {species.common_name}
           </h3>
@@ -236,7 +352,7 @@ export default function SimulatorPage() {
       )}
 
       {/* Scenario Impact Summary */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className={`${simulationResults.length ? "hidden " : ""}grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4`}>
         {scenarios.map((sc) => {
           const finalProjection = climateProjections[climateProjections.length - 1][sc.id];
           return (

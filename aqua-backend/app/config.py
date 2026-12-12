@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     DEBUG: bool = False
     API_V1_PREFIX: str = "/api/v1"
     CORS_ORIGINS: List[str] = ["http://localhost:3000", "http://localhost:5173"]
+    CORS_ORIGIN_REGEX: Optional[str] = r"^https://[a-z0-9-]+\.onrender\.com$"
 
     # --- Database (PostgreSQL + PostGIS) ---
     DATABASE_URL: str = (

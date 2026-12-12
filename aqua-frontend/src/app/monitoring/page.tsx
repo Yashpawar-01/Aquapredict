@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { motion } from "framer-motion";
 import {
   AreaChart,
@@ -24,6 +24,8 @@ import {
   freshwaterQuality,
   climateProjections,
 } from "@/data/environment";
+import { apiClient, type EnvironmentRecord } from "@/lib/api";
+import { ApiDataNotice, useApiResource, type ApiResource } from "@/lib/api-state";
 
 type TabId = "ocean" | "freshwater" | "coral" | "projections";
 
@@ -41,8 +43,31 @@ const tooltipStyle = {
   color: "#e8f4f8",
 };
 
+const emptyEnvironmentRecords: EnvironmentRecord[] = [];
+
 export default function MonitoringPage() {
   const [activeTab, setActiveTab] = useState<TabId>("ocean");
+  const loadTemperature = useCallback((signal: AbortSignal) =>
+    apiClient.environment.temperature({ limit: 500 }, { signal }), []);
+  const loadAcidification = useCallback((signal: AbortSignal) =>
+    apiClient.environment.acidification({ limit: 500 }, { signal }), []);
+  const loadOxygen = useCallback((signal: AbortSignal) =>
+    apiClient.environment.oxygen({ limit: 500 }, { signal }), []);
+  const temperatureResource = useApiResource(
+    "monitoring-temperature",
+    emptyEnvironmentRecords,
+    loadTemperature,
+  );
+  const acidificationResource = useApiResource(
+    "monitoring-acidification",
+    emptyEnvironmentRecords,
+    loadAcidification,
+  );
+  const oxygenResource = useApiResource(
+    "monitoring-oxygen",
+    emptyEnvironmentRecords,
+    loadOxygen,
+  );
 
   return (
     <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8">
@@ -72,6 +97,12 @@ export default function MonitoringPage() {
         ))}
       </div>
 
+      {(activeTab === "coral" || activeTab === "projections") && (
+        <p className="mb-5 text-xs text-gray-500">
+          This view uses sample data: the backend does not currently expose coral-health or climate-projection endpoints.
+        </p>
+      )}
+
       {/* Tab Content */}
       <motion.div
         key={activeTab}
@@ -79,8 +110,14 @@ export default function MonitoringPage() {
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.3 }}
       >
-        {activeTab === "ocean" && <OceanTab />}
-        {activeTab === "freshwater" && <FreshwaterTab />}
+        {activeTab === "ocean" && (
+          <OceanTab
+            temperature={temperatureResource}
+            acidification={acidificationResource}
+            oxygen={oxygenResource}
+          />
+        )}
+        {activeTab === "freshwater" && <FreshwaterTab oxygen={oxygenResource} />}
         {activeTab === "coral" && <CoralTab />}
         {activeTab === "projections" && <ProjectionsTab />}
       </motion.div>
@@ -88,12 +125,67 @@ export default function MonitoringPage() {
   );
 }
 
-function OceanTab() {
+function latestRecord(records: EnvironmentRecord[]): EnvironmentRecord | undefined {
+  return records.reduce<EnvironmentRecord | undefined>((latest, record) => {
+    if (!latest || (record.observation_date ?? "") > (latest.observation_date ?? "")) {
+      return record;
+    }
+    return latest;
+  }, undefined);
+}
+
+function OceanTab({
+  temperature,
+  acidification,
+  oxygen,
+}: {
+  temperature: ApiResource<EnvironmentRecord[]>;
+  acidification: ApiResource<EnvironmentRecord[]>;
+  oxygen: ApiResource<EnvironmentRecord[]>;
+}) {
   const latest = temperatureTrends[temperatureTrends.length - 1];
   const latestPH = oceanPHData[oceanPHData.length - 1];
+  const liveTemperature = latestRecord(
+    temperature.data.filter((record) => record.sea_surface_temp !== null),
+  );
+  const livePH = latestRecord(acidification.data.filter((record) => record.ph !== null));
+  const liveOxygen = latestRecord(oxygen.data.filter((record) => record.dissolved_oxygen !== null));
 
   return (
     <div className="space-y-6">
+      <div className="space-y-1">
+        <ApiDataNotice status={temperature.status} error={temperature.error} resource="temperature observations" />
+        <ApiDataNotice status={acidification.status} error={acidification.error} resource="acidification observations" />
+        <ApiDataNotice status={oxygen.status} error={oxygen.error} resource="oxygen observations" />
+      </div>
+      {(liveTemperature || livePH || liveOxygen) && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          {liveTemperature && (
+            <div className="glass-card p-4">
+              <p className="text-xs text-gray-400 mb-1">Latest backend water temperature</p>
+              <p className="text-2xl font-bold text-ocean-accent">{liveTemperature.sea_surface_temp}°C</p>
+              <p className="text-xs text-gray-500 mt-1">{liveTemperature.region_name} · {liveTemperature.observation_date ?? "Date unavailable"}</p>
+            </div>
+          )}
+          {livePH && (
+            <div className="glass-card p-4">
+              <p className="text-xs text-gray-400 mb-1">Latest backend pH observation</p>
+              <p className="text-2xl font-bold text-cyan-400">{livePH.ph}</p>
+              <p className="text-xs text-gray-500 mt-1">{livePH.region_name} · {livePH.observation_date ?? "Date unavailable"}</p>
+            </div>
+          )}
+          {liveOxygen && (
+            <div className="glass-card p-4">
+              <p className="text-xs text-gray-400 mb-1">Latest backend dissolved oxygen</p>
+              <p className="text-2xl font-bold text-emerald-400">{liveOxygen.dissolved_oxygen} mg/L</p>
+              <p className="text-xs text-gray-500 mt-1">{liveOxygen.region_name} · {liveOxygen.observation_date ?? "Date unavailable"}</p>
+            </div>
+          )}
+        </div>
+      )}
+      <p className="text-xs text-gray-600">
+        Backend observations above are live. Historical regional charts below are sample fallback data; the API does not provide those time series.
+      </p>
       {/* Key Indicators */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="glass-card p-4">
@@ -158,9 +250,45 @@ function OceanTab() {
   );
 }
 
-function FreshwaterTab() {
+function FreshwaterTab({ oxygen }: { oxygen: ApiResource<EnvironmentRecord[]> }) {
   return (
     <div className="space-y-6">
+      <ApiDataNotice status={oxygen.status} error={oxygen.error} resource="environment observations" />
+      {oxygen.data.length > 0 && (
+        <div className="glass-card p-6">
+          <h3 className="text-lg font-semibold text-white mb-1">Backend Water-Quality Observations</h3>
+          <p className="text-xs text-gray-500 mb-4">
+            These observations are live, but the backend does not identify them as freshwater-only measurements.
+          </p>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-glass-border">
+                  <th className="text-left py-2 px-3 text-gray-400">Region</th>
+                  <th className="text-right py-2 px-3 text-gray-400">Temp</th>
+                  <th className="text-right py-2 px-3 text-gray-400">Oxygen</th>
+                  <th className="text-right py-2 px-3 text-gray-400">pH</th>
+                  <th className="text-right py-2 px-3 text-gray-400">Observed</th>
+                </tr>
+              </thead>
+              <tbody>
+                {oxygen.data.slice(0, 20).map((record) => (
+                  <tr key={record.id} className="border-b border-glass-border/50">
+                    <td className="py-2 px-3 text-white">{record.region_name}</td>
+                    <td className="py-2 px-3 text-right text-gray-300">{record.sea_surface_temp ?? "N/A"}</td>
+                    <td className="py-2 px-3 text-right text-gray-300">{record.dissolved_oxygen ?? "N/A"}</td>
+                    <td className="py-2 px-3 text-right text-gray-300">{record.ph ?? "N/A"}</td>
+                    <td className="py-2 px-3 text-right text-gray-400">{record.observation_date ?? "N/A"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+      <p className="text-xs text-gray-600">
+        The freshwater-specific table and pollution-index chart below are sample fallback data; the backend has no freshwater endpoint.
+      </p>
       <div className="glass-card p-6">
         <h3 className="text-lg font-semibold text-white mb-1">Freshwater Quality by Region</h3>
         <p className="text-xs text-gray-500 mb-4">Monitoring key river systems and lakes worldwide</p>

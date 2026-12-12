@@ -1,14 +1,17 @@
 "use client";
 
-import { useEffect, useRef, useState, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import * as maplibregl from "maplibre-gl";
-import type { Map as MLMap } from "maplibre-gl";
+import type { GeoJSONSource, Map as MLMap } from "maplibre-gl";
 import { motion } from "framer-motion";
 import { Filter, X } from "lucide-react";
 import { fishSpecies } from "@/data/species";
 import { occurrenceData } from "@/data/occurrences";
 import { biodiversityHotspots } from "@/data/environment";
 import { getIUCNColor, getIUCNLabel, getHabitatLabel } from "@/lib/utils";
+import { apiClient } from "@/lib/api";
+import { ApiDataNotice, useApiResource } from "@/lib/api-state";
+import { toFishSpeciesList, toOccurrencePoints } from "@/lib/species";
 
 const habitatFilters = [
   { id: "all", label: "All Species" },
@@ -36,13 +39,33 @@ export default function MapPage() {
   const [activeHabitat, setActiveHabitat] = useState("all");
   const [activeIUCN, setActiveIUCN] = useState("all");
   const [showFilters, setShowFilters] = useState(false);
-  const filteredOccurrences = occurrenceData.filter((occ) => {
-    const species = fishSpecies.find((s) => s.id === occ.species_id);
-    if (!species) return false;
-    if (activeHabitat !== "all" && species.habitat_type !== activeHabitat) return false;
-    if (activeIUCN !== "all" && species.iucn_category !== activeIUCN) return false;
-    return true;
-  });
+  const loadSpecies = useCallback(async (signal: AbortSignal) => {
+    const response = await apiClient.species.list(
+      { page: 1, page_size: 100 },
+      { signal },
+    );
+    return toFishSpeciesList(response.items);
+  }, []);
+  const loadOccurrences = useCallback(async (signal: AbortSignal) => {
+    const response = await apiClient.occurrences.list(
+      { page: 1, page_size: 1000 },
+      { signal },
+    );
+    return toOccurrencePoints(response.items);
+  }, []);
+  const speciesResource = useApiResource("map-species", fishSpecies, loadSpecies);
+  const occurrenceResource = useApiResource("map-occurrences", occurrenceData, loadOccurrences);
+  const species = speciesResource.data;
+  const filteredOccurrences = useMemo(
+    () => occurrenceResource.data.filter((occ) => {
+      const item = species.find((candidate) => candidate.id === occ.species_id);
+      if (!item) return false;
+      if (activeHabitat !== "all" && item.habitat_type !== activeHabitat) return false;
+      if (activeIUCN !== "all" && item.iucn_category !== activeIUCN) return false;
+      return true;
+    }),
+    [activeHabitat, activeIUCN, occurrenceResource.data, species],
+  );
 
   // Layer builders are stored in refs so the init effect can call them
   // without referencing values declared later in the component body.
@@ -79,16 +102,10 @@ export default function MapPage() {
   const addOccurrenceLayers = useCallback(() => {
     if (!map.current) return;
 
-    // Remove existing sources/layers if updating
-    if (map.current.getSource("occurrences")) {
-      map.current.removeLayer("occurrences-circle");
-      map.current.removeSource("occurrences");
-    }
-
     const geojson = {
       type: "FeatureCollection" as const,
       features: filteredOccurrences.map((occ) => {
-        const species = fishSpecies.find((s) => s.id === occ.species_id)!;
+        const speciesItem = species.find((s) => s.id === occ.species_id)!;
         return {
           type: "Feature" as const,
           geometry: {
@@ -98,17 +115,23 @@ export default function MapPage() {
           properties: {
             id: occ.id,
             species_id: occ.species_id,
-            common_name: species.common_name,
-            scientific_name: species.scientific_name,
-            iucn_category: species.iucn_category,
-            habitat_type: species.habitat_type,
-            color: getIUCNColor(species.iucn_category),
+            common_name: speciesItem.common_name,
+            scientific_name: speciesItem.scientific_name,
+            iucn_category: speciesItem.iucn_category,
+            habitat_type: speciesItem.habitat_type,
+            color: getIUCNColor(speciesItem.iucn_category),
             quantity: occ.organism_quantity,
             source: occ.source,
           },
         };
       }),
     };
+
+    const existingSource = map.current.getSource("occurrences") as GeoJSONSource | undefined;
+    if (existingSource) {
+      existingSource.setData(geojson);
+      return;
+    }
 
     map.current.addSource("occurrences", {
       type: "geojson",
@@ -143,8 +166,8 @@ export default function MapPage() {
       if (!features.length) return;
 
       const props = features[0].properties as Record<string, unknown>;
-      const species = fishSpecies.find((s) => s.id === props.species_id);
-      if (!species) return;
+      const speciesItem = species.find((s) => s.id === props.species_id);
+      if (!speciesItem) return;
 
       new maplibregl.Popup({ offset: 25, maxWidth: "320px" })
         .setLngLat(e.lngLat)
@@ -153,21 +176,21 @@ export default function MapPage() {
             <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 8px;">
               <span style="font-size: 20px;">🐟</span>
               <div>
-                <div style="font-weight: 700; font-size: 14px; color: #fff;">${species.common_name}</div>
-                <div style="font-size: 12px; color: #9ca3af; font-style: italic;">${species.scientific_name}</div>
+                <div style="font-weight: 700; font-size: 14px; color: #fff;">${speciesItem.common_name}</div>
+                <div style="font-size: 12px; color: #9ca3af; font-style: italic;">${speciesItem.scientific_name}</div>
               </div>
             </div>
             <div style="display: flex; gap: 6px; margin-bottom: 8px; flex-wrap: wrap;">
-              <span style="background: ${getIUCNColor(species.iucn_category)}20; color: ${getIUCNColor(species.iucn_category)}; padding: 2px 8px; border-radius: 12px; font-size: 11px; border: 1px solid ${getIUCNColor(species.iucn_category)}40;">${species.iucn_category} - ${getIUCNLabel(species.iucn_category)}</span>
-              <span style="background: rgba(14,165,233,0.15); color: #38bdf8; padding: 2px 8px; border-radius: 12px; font-size: 11px;">${getHabitatLabel(species.habitat_type)}</span>
+              <span style="background: ${getIUCNColor(speciesItem.iucn_category)}20; color: ${getIUCNColor(speciesItem.iucn_category)}; padding: 2px 8px; border-radius: 12px; font-size: 11px; border: 1px solid ${getIUCNColor(speciesItem.iucn_category)}40;">${speciesItem.iucn_category} - ${getIUCNLabel(speciesItem.iucn_category)}</span>
+              <span style="background: rgba(14,165,233,0.15); color: #38bdf8; padding: 2px 8px; border-radius: 12px; font-size: 11px;">${getHabitatLabel(speciesItem.habitat_type)}</span>
             </div>
             <div style="font-size: 12px; color: #d1d5db; margin-bottom: 6px;">
-              <strong style="color: #9ca3af;">Distribution:</strong> ${species.distribution.substring(0, 100)}${species.distribution.length > 100 ? "..." : ""}
+              <strong style="color: #9ca3af;">Distribution:</strong> ${speciesItem.distribution.substring(0, 100)}${speciesItem.distribution.length > 100 ? "..." : ""}
             </div>
             <div style="font-size: 11px; color: #6b7280;">
               Records: ${props.quantity} | Source: ${props.source}
             </div>
-            <a href="/species/${species.id}" style="display: inline-block; margin-top: 8px; padding: 4px 12px; background: #0ea5e9; color: white; border-radius: 6px; font-size: 12px; text-decoration: none;">View Full Profile →</a>
+            <a href="/species/${speciesItem.id}" style="display: inline-block; margin-top: 8px; padding: 4px 12px; background: #0ea5e9; color: white; border-radius: 6px; font-size: 12px; text-decoration: none;">View Full Profile →</a>
           </div>
         `)
         .addTo(map.current!);
@@ -180,7 +203,7 @@ export default function MapPage() {
     map.current.on("mouseleave", "occurrences-circle", () => {
       map.current!.getCanvas().style.cursor = "";
     });
-  }, [filteredOccurrences]);
+  }, [filteredOccurrences, species]);
 
   const addHotspotLayers = useCallback(() => {
     if (!map.current) return;
@@ -283,12 +306,17 @@ export default function MapPage() {
     if (mapLoaded.current && map.current) {
       addOccurrenceLayers();
     }
-  }, [activeHabitat, activeIUCN, addOccurrenceLayers]);
+  }, [addOccurrenceLayers]);
 
   return (
     <div className="relative h-[calc(100vh-4rem)]">
       {/* Map Container */}
       <div ref={mapContainer} className="absolute inset-0 h-full w-full" />
+      <div className="absolute top-4 right-4 z-10 glass-card px-3 py-2 space-y-1">
+        <ApiDataNotice status={speciesResource.status} error={speciesResource.error} resource="species" />
+        <ApiDataNotice status={occurrenceResource.status} error={occurrenceResource.error} resource="occurrences" />
+        <p className="text-xs text-gray-600">Biodiversity hotspot overlays remain sample data; no backend endpoint exists yet.</p>
+      </div>
 
       {/* Filter Toggle Button */}
       <button
