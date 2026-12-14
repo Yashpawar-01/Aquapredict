@@ -241,7 +241,7 @@ export default function SimulatorPage() {
           Projection year
           <input
             type="number"
-            min={new Date().getFullYear()}
+            min="2024"
             max="2100"
             required
             value={year}

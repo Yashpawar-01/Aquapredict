@@ -183,7 +183,7 @@ export default function PredictionsPage() {
           Projection year
           <input
             type="number"
-            min={new Date().getFullYear()}
+            min="2024"
             max="2100"
             required
             value={predictionYear}
